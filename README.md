@@ -43,6 +43,8 @@ python -m uvicorn api:app --port 8765
 
 Wait about one minute while the models load, then open **http://127.0.0.1:8765**. The API documentation is at http://127.0.0.1:8765/docs.
 
+This one command starts the **whole live system**: the API also starts an MQTT broker (if none is running), a **sensor feeder agent** that keeps publishing fresh readings, and the ingestion worker that stores and assesses them. The dashboard opens on **Live (MQTT)** and updates by itself every second. No CSV file is read for live data.
+
 The trained models are already in `models/`, so no training is needed.
 
 **Linux / macOS:** the same `pip install` and `uvicorn` commands work; the `.bat` files are Windows only. On Linux, install the CPU build of PyTorch first to avoid a large CUDA download:
@@ -60,7 +62,7 @@ pip install -r requirements.txt
 
 | Tab | What it does |
 |---|---|
-| **Live monitor** | Replays 60 days of unseen test data through the models. Press **Start**, then **Inject** a fault (for example biofouling, severity 1.5×, develops over 3 h) and watch the early warning, the root cause and the alert. **Go to 6 h before this event** jumps to a recorded contamination event. |
+| **Live monitor** | **Live (MQTT)** (default): continuously updating readings from the sensor feeder agent, the risk level, chart and alert log. **Inject** a fault (for example biofouling, severity 1.5×, develops over 3 h) and watch the early warning, the root cause and the alert. **Built-in replay**: replays the unseen 60-day test segment; press **Start**, and **Go to 6 h before this event** jumps to a recorded contamination event. |
 | **Test on new data** | Runs the saved models (no retraining) on a whole new data set. See below. |
 | **Model performance** | Results on the unseen 60-day test segment. |
 | **How it works** | The pipeline and architecture. |
@@ -91,16 +93,27 @@ The same is available from the command line: `python evaluate_new_data.py` (3 ne
 
 ## The complete live system
 
-**Windows:** double-click **`Start Live System.bat`**. It opens four windows:
+**One command** (`Start Dashboard.bat` or `python -m uvicorn api:app --port 8765`) runs everything:
+
+```
+sensor feeder agent --MQTT--> broker (port 1883) --MQTT--> ingestion worker --> database --> all models --> alerts
+                                                                                    \--> React live monitor (polls every second)
+```
+
+* **Sensor feeder agent** (`wq_system/feeder.py`): generates physics-consistent readings on the fly with the simulator's process equations (`wq_model/live_stream.py`), never from a file. Each reading is 5 minutes of plant time; the plant clock starts at the current time and the agent first sends the last 4 h so the models have a full window at once. Every 1 s by default; choose **Real** in the control panel (or `FEEDER_INTERVAL=300`) for true real time, one reading every 5 minutes. The simulated plant starts a natural contamination event now and then (switch off with **Random contamination events**), and **Inject** / **Clear fault** / **Pause** send MQTT commands to the agent.
+* **Ingestion worker** (`wq_system/ingest.py`): the same code as `ingest_service.py`, running in the API with its already loaded models.
+* Everything on the live monitor is read back from the database (`data/monitor.db`). Alerts are written to `data/alerts.log`.
+
+**Separate processes** (as on a real plant, where the feeder is replaced by the sensor gateway): double-click **`Start Live System.bat`**. It sets `LIVE_AGENT=0` for the API and opens four windows:
 
 | Window | Command | Role |
 |---|---|---|
 | MQTT broker | `python broker.py` | receives sensor messages on port 1883 |
 | Ingestion service | `python ingest_service.py` | MQTT → database → all models → alerts |
-| Sensor gateway | `python sensor_publisher.py --interval 1` | publishes one simulated reading (5 plant minutes) per second |
-| API + dashboard | `python -m uvicorn api:app --port 8765` | http://127.0.0.1:8765 |
+| Sensor feeder agent | `python sensor_publisher.py --interval 1` | publishes one fresh simulated reading (5 plant minutes) per second |
+| API + dashboard | `python -m uvicorn api:app --port 8765` (with `LIVE_AGENT=0`) | http://127.0.0.1:8765 |
 
-In the dashboard choose **Live (MQTT)**. Inject, Pause and Jump now send MQTT commands to the gateway, and everything shown is read back from the database (`data/monitor.db`). Alerts are written to `data/alerts.log`.
+Do not run `ingest_service.py` next to an API with `LIVE_AGENT=1`: every reading would be stored twice.
 
 A real sensor gateway sends this JSON to the MQTT topic `datacenter/cooling/<device>/readings`, or to `POST /readings`:
 
@@ -114,7 +127,7 @@ A real sensor gateway sends this JSON to the MQTT topic `datacenter/cooling/<dev
 docker compose up --build
 ```
 
-Dashboard at http://127.0.0.1:8765. The Docker build compiles the React app itself. The passwords in `docker-compose.yml` are local demo defaults; change them before using it anywhere else.
+Dashboard at http://127.0.0.1:8765. The Docker build compiles the React app itself. Compose runs the feeder and ingestion as their own containers and sets `LIVE_AGENT=0` for the API. The passwords in `docker-compose.yml` are local demo defaults; change them before using it anywhere else.
 
 ### Notifications
 
@@ -207,7 +220,8 @@ npm run build   # writes frontend/dist, which the API serves
 | `wq_model/pipeline.py` | the whole pipeline for one new reading |
 | `wq_system/` | config, database, notifications, MQTT processing, dashboard endpoints, batch test on new data |
 | `api.py` | REST API; serves the dashboard |
-| `broker.py`, `ingest_service.py`, `sensor_publisher.py` | live MQTT system |
+| `broker.py`, `ingest_service.py`, `sensor_publisher.py` | live MQTT system as separate processes |
+| `wq_system/live.py`, `feeder.py`, `ingest.py`, `wq_model/live_stream.py` | built-in live system: feeder agent, ingestion worker, step-by-step plant simulator |
 | `train_models.py`, `evaluate_new_data.py` | training and evaluation on new data |
 | `frontend/` | React dashboard (`dist/` is the built version) |
 | `models/` | trained models, test results, the replayed test stream |

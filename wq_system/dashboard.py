@@ -3,12 +3,14 @@
 Two data sources:
   * replay - the API replays the unseen 60-day test segment through the models itself
              (one shared session; the page calls /dashboard/replay/step on a timer);
-  * live   - reads what the ingestion service stores in the database, and sends commands
-             to the sensor gateway over MQTT (inject, clear, pause, jump, interval, forecaster).
+  * live   - reads what the ingestion worker stores in the database, and sends commands
+             to the sensor feeder agent over MQTT (inject, clear, pause, interval, auto_events,
+             forecaster).  The API starts the feeder and the ingestion worker itself (wq_system/live.py).
 """
 import json
 import os
 import threading
+import time
 from typing import Literal, Optional
 
 import numpy as np
@@ -142,7 +144,12 @@ class GatewayLink:
             self.connected = False
 
         def on_message(_, __, msg):
-            self.status = json.loads(msg.payload)
+            if msg.topic != config.topic("status"):
+                return
+            try:
+                self.status = json.loads(msg.payload)
+            except ValueError:
+                pass                              # never let a bad message stop the MQTT thread
 
         self.client.on_connect, self.client.on_disconnect = on_connect, on_disconnect
         self.client.on_message = on_message
@@ -175,12 +182,12 @@ class Injection(BaseModel):
 
 
 class GatewayCommand(BaseModel):
-    cmd: Literal["inject", "clear", "pause", "resume", "interval", "jump", "forecaster"]
+    cmd: Literal["inject", "clear", "pause", "resume", "interval", "auto_events", "forecaster"]
     type: Optional[str] = None
     severity: Optional[float] = None
     ramp_hours: Optional[float] = None
     seconds: Optional[float] = None
-    event: Optional[int] = None
+    on: Optional[bool] = None
     name: Optional[Literal["lstm", "xgb"]] = None
 
 
@@ -197,7 +204,7 @@ class NewSimulation(BaseModel):
     forecaster: Literal["lstm", "xgb"] = "lstm"
 
 
-def make_router(proc):
+def make_router(proc, live=None):
     router = APIRouter(prefix="/dashboard", tags=["dashboard"])
     stream = load_stream()
     replay = ReplaySession(proc, stream)
@@ -227,6 +234,7 @@ def make_router(proc):
             "forecasters": [{"key": k, "label": v} for k, v in FORECASTERS.items()
                             if k == "lstm" or proc.monitor.xgb_forecaster is not None],
             "default_forecaster": proc.forecaster,
+            "live_agent": live is not None,
         })
 
     # ------------------------------------------------------------ replay
@@ -280,29 +288,31 @@ def make_router(proc):
 
     # ------------------------------------------------------------ live
     @router.get("/live")
-    def live_state():
-        """Latest assessments and alerts stored by the ingestion service, plus the gateway status."""
-        a = proc.store.table("assessments", LOG_LENGTH)
-        rd = proc.store.table("readings", LOG_LENGTH + 10).set_index("id")
-        al = proc.store.table("alerts", 8)
+    def live_state(device: str = config.DEVICE):
+        """Latest assessments and alerts of one device (default: the feeder's), plus the feeder status."""
+        a = proc.store.table("assessments", LOG_LENGTH, device)
+        rd = proc.store.table("readings", LOG_LENGTH + 10, device).set_index("id")
+        al = proc.store.table("alerts", 8, device)
         alerts = [{"id": int(x["id"]), "time": pd.Timestamp(x["ts"]), "kind": x["kind"], "level": x["level"],
                    "title": x["title"], "cwqi": x["cwqi"], "forecast_max": x["forecast_max"],
                    "root_cause_name": x["root_cause_name"], "channels": x["channels"]}
                   for _, x in al.iloc[::-1].iterrows()]
         return clean({
             "source": "live",
-            "last": proc.store.latest() if not a.empty else None,
+            "last": proc.store.latest(device) if not a.empty else None,
             "log": [point(to_result(row), rd.loc[int(row["reading_id"]), SENSORS].to_dict()
                           if int(row["reading_id"]) in rd.index else {})
                     for _, row in a.iterrows()],
             "alerts": alerts,
             "gateway": gateway().info(),
+            "agent": live.info() if live else {"enabled": False},
+            "server_time": time.time(),
             "database": {"backend": proc.store.engine.url.get_backend_name(), "counts": proc.store.counts()},
         })
 
     @router.post("/gateway")
     def gateway_command(cmd: GatewayCommand):
-        """Sends a command to the sensor gateway (or, for "forecaster", to the ingestion service)."""
+        """Sends a command to the sensor feeder agent (or, for "forecaster", to the ingestion worker)."""
         if cmd.cmd == "inject" and cmd.type not in EVENT_TYPES:
             raise HTTPException(422, f"type must be one of {EVENT_TYPES}")
         if cmd.cmd == "forecaster":

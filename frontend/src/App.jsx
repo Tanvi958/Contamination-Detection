@@ -31,7 +31,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [tab, setTab] = useState("live");
   const [theme, setTheme] = useState(storedTheme);
-  const [source, setSource] = useState("replay"); // replay | live
+  const [source, setSource] = useState("live"); // live (sensor feeder agent over MQTT) | replay
   const [forecaster, setForecaster] = useState("lstm");
   const [sound, setSound] = useState(true);
   const [showTruth, setShowTruth] = useState(true);
@@ -172,7 +172,8 @@ export default function App() {
 
   const fcLabel = cfg.forecasters.find((f) => f.key === forecaster)?.label ?? forecaster;
   const isLive = source === "live";
-  const active = isLive ? Boolean(view?.gateway?.connected && view?.gateway?.status && !view.gateway.status.paused) : running;
+  const feederStatus = view?.source === "live" ? view.agent?.feeder ?? view.gateway?.status : null;
+  const active = isLive ? Boolean(feederStatus && !feederStatus.paused && (view.agent?.feeder || view.gateway?.connected)) : running;
   const simTime = view?.source === source && view.last ? view.last.time : null;
 
   return (

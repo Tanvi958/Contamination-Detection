@@ -12,7 +12,7 @@ const SPEEDS = [
   [6, "30 min"],
   [12, "1 h"],
 ];
-const INTERVALS = [0.1, 0.25, 0.5, 1, 2, 5];
+const INTERVALS = [0.25, 0.5, 1, 2, 5, 300];
 
 function Toggle({ label, checked, onChange, title }) {
   return (
@@ -180,34 +180,44 @@ function ReplayControls({ cfg, view, forecaster, running, setRunning, speed, set
 }
 
 function LiveControls({ cfg, view, forecaster, showTruth, setShowTruth, autoRefresh, setAutoRefresh, run }) {
-  const gw = view?.source === "live" ? view.gateway : null;
-  const status = gw?.status;
+  const live = view?.source === "live" ? view : null;
+  const gw = live?.gateway;
+  const agent = live?.agent;
+  // the API's own feeder agent reports directly; a separate sensor_publisher.py reports over MQTT
+  const status = agent?.feeder ?? gw?.status;
   const send = (cmd) => run(() => api.gateway(cmd));
   const fcLabel = cfg.forecasters.find((f) => f.key === forecaster)?.label ?? forecaster;
+  const age = status?.last_sent && live?.server_time ? Math.max(0, live.server_time - status.last_sent) : null;
+  const label = (k) => cfg.event_types.find((t) => t.key === k)?.label ?? k;
+  const natural = (status?.events ?? []).filter((e) => e.source === "natural");
 
   let banner;
-  if (!gw) banner = <Note kind="info">Connecting…</Note>;
-  else if (gw.error) banner = <Note kind="err">{gw.error}</Note>;
-  else if (!gw.connected) banner = <Note kind="warn">Connecting to the MQTT broker…</Note>;
+  if (!live) banner = <Note kind="info">Connecting…</Note>;
+  else if (gw?.error && !agent?.enabled) banner = <Note kind="err">{gw.error}</Note>;
   else if (!status)
     banner = (
       <Note kind="warn">
-        Broker connected, but the sensor gateway has not reported yet. Start <code>python sensor_publisher.py</code>.
+        No sensor feeder is publishing yet. Start the API with <code>LIVE_AGENT=1</code> (the default) or run{" "}
+        <code>python sensor_publisher.py</code>.
       </Note>
     );
+  else if (status.warming_up) banner = <Note kind="info">Feeder agent starting: sending the last 4 h of readings…</Note>;
   else
     banner = (
-      <Note kind="ok">
-        Gateway online – {status.paused ? "paused" : "publishing"} one reading every {status.interval} s
+      <Note kind={status.paused ? "warn" : "ok"}>
+        {agent?.enabled ? "Built-in feeder agent" : "Sensor gateway"} {status.paused ? "paused" : "publishing"} –
+        one reading (5 plant minutes) every {status.interval >= 300 ? "5 min (real time)" : `${status.interval} s`}
+        {age !== null && !status.paused ? ` · last ${age < 2 ? "just now" : `${Math.round(age)} s ago`}` : ""}
       </Note>
     );
 
   const paused = Boolean(status?.paused);
-  const counts = view?.source === "live" ? view.database.counts : null;
+  const counts = live ? live.database.counts : null;
+  const backlog = agent?.ingest?.backlog ?? 0;
   return (
     <>
       <div className="panel">
-        <div className="panel-title"><Radio size={14} />Sensor gateway (MQTT)</div>
+        <div className="panel-title"><Radio size={14} />Sensor feeder agent (MQTT)</div>
         {banner}
         <div className="row">
           <button className="btn primary" onClick={() => send({ cmd: paused ? "resume" : "pause" })} disabled={!status}>
@@ -219,22 +229,28 @@ function LiveControls({ cfg, view, forecaster, showTruth, setShowTruth, autoRefr
             Refresh
           </button>
         </div>
-        <label className="field">
+        <label className="field" title="Every reading is 5 minutes of plant time. 'Real' sends one every 5 real minutes.">
           Seconds between readings
-          <Segmented options={INTERVALS.map((s) => [s, String(s)])} value={status?.interval}
+          <Segmented options={INTERVALS.map((s) => [s, s >= 300 ? "Real" : String(s)])} value={status?.interval}
                      onChange={(s) => send({ cmd: "interval", seconds: s })} />
         </label>
+        {backlog > 5 && <Note kind="info">Ingestion is catching up: {backlog} readings waiting.</Note>}
+        <Toggle label="Random contamination events" checked={status?.auto_events ?? true}
+                onChange={(on) => send({ cmd: "auto_events", on })}
+                title="The simulated plant starts a natural event now and then, like the training data." />
         <Toggle label="Show ground-truth CWQI" checked={showTruth} onChange={setShowTruth}
-                title="Sent by the simulated gateway only; a real plant has no ground truth." />
+                title="Sent by the simulated feeder only; a real plant has no ground truth." />
+        {showTruth && natural.length > 0 && (
+          <Note kind="info">Simulation truth: a natural <b>{label(natural[0].type)}</b> event is developing.</Note>
+        )}
         <Toggle label="Auto-refresh" checked={autoRefresh} onChange={setAutoRefresh} />
         <button className="btn wide" onClick={() => send({ cmd: "forecaster", name: forecaster })}>
           Use {fcLabel} in the ingestion service
         </button>
       </div>
-      <EventJump cfg={cfg} onJump={(ev) => send({ cmd: "jump", event: ev })} />
       <InjectForm
         cfg={cfg}
-        injection={status?.injection}
+        injection={status?.injection && !status.injection.clearing ? status.injection : null}
         onInject={(inj) => send({ cmd: "inject", ...inj })}
         onClear={() => send({ cmd: "clear" })}
       />
@@ -242,7 +258,7 @@ function LiveControls({ cfg, view, forecaster, showTruth, setShowTruth, autoRefr
         <div className="panel-title"><Database size={14} />Database</div>
         {counts && (
           <div className="db-line">
-            <code>{view.database.backend}</code> · {counts.readings.toLocaleString()} readings ·{" "}
+            <code>{live.database.backend}</code> · {counts.readings.toLocaleString()} readings ·{" "}
             {counts.assessments.toLocaleString()} assessments · {counts.alerts.toLocaleString()} alerts
           </div>
         )}

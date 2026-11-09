@@ -25,6 +25,7 @@ from wq_model.cwqi import SENSORS, SPEC
 from wq_model.pipeline import HISTORY
 from wq_system import config
 from wq_system.dashboard import make_router
+from wq_system.live import LiveSystem
 from wq_system.processor import Processor, step_numbers
 from wq_system.storage import to_result
 
@@ -34,7 +35,21 @@ app = FastAPI(title="Cooling-Water Quality Monitoring API",
                           "Isolation Forest and Safe/Warning/Alert risk fusion.",
               version="1.0")
 proc = Processor()
-app.include_router(make_router(proc))
+# built-in live system (MQTT broker if needed + sensor feeder agent + ingestion worker), LIVE_AGENT=1 by default
+live = LiveSystem(proc) if config.LIVE_AGENT else None
+app.include_router(make_router(proc, live))
+
+
+@app.on_event("startup")
+def start_live_system():
+    if live:
+        live.start()
+
+
+@app.on_event("shutdown")
+def stop_live_system():
+    if live:
+        live.stop()
 FRONTEND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend", "dist")
 
 

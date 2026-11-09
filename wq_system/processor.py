@@ -56,6 +56,9 @@ class Processor:
         with self.lock:
             rid = self.store.add_reading(device, ts, values)
             hist = self.store.recent_readings(device, HISTORY)
+            # only this run's recent past: after a restart or a gap the database still holds older
+            # (or, after a faster demo run, later) readings, which must not be mixed into the window
+            hist = hist[(hist["ts"] <= ts) & (hist["ts"] > ts - pd.Timedelta(minutes=5 * HISTORY))]
             values = hist[SENSORS].astype(float)
             for s in SENSORS:                                    # a sensor with no reading yet: assume its ideal value
                 if values[s].isna().all():
@@ -64,6 +67,9 @@ class Processor:
             res = self.monitor.assess(values, step_numbers(hist["ts"]), self.forecaster)
             self.flags[device] = self.monitor.flag_history
             self.store.add_assessment(rid, device, ts, res, payload.get("cwqi_true"))
+            if payload.get("backfill"):                          # backdated history sent at start-up:
+                self.policy.check(device, ts, res)               # the policy learns the state, no alert is sent
+                return res
             for alert in self.policy.check(device, ts, res):
                 alert["channels"] = self.notifier.send(alert)
                 self.store.add_alert(alert)

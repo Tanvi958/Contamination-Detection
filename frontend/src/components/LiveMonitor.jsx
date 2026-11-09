@@ -1,5 +1,5 @@
 import {
-  Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, LineChart, ReferenceArea, ReferenceLine,
+  Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, LineChart, ReferenceArea, ReferenceLine,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
@@ -174,7 +174,7 @@ function Kpis({ r, log, view, cfg }) {
         <div className="kpi-value num">{fmtTime(r.time)}</div>
         <div className="kpi-foot">
           <span>{fmtDay(r.time)}</span>
-          <span>{view.source === "replay" ? "5-min sampling" : r.device ?? "loop1"}</span>
+          <span>{view.source === "replay" ? "5-min sampling" : `${r.device ?? "loop1"} · plant time`}</span>
         </div>
         {view.source === "replay" ? (
           <div title="Position in the unseen 60-day test segment">
@@ -223,15 +223,9 @@ function CwqiChart({ r, log, showTruth, limits }) {
   return (
     <ResponsiveContainer width="100%" height={320}>
       <ComposedChart data={data} margin={{ top: 10, right: 12, bottom: 0, left: -12 }}>
-        <defs>
-          <linearGradient id="estFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--blue)" stopOpacity={0.22} />
-            <stop offset="100%" stopColor="var(--blue)" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <ReferenceArea y1={0} y2={limits.warning} fill="var(--safe)" fillOpacity={0.06} ifOverflow="hidden" />
-        <ReferenceArea y1={limits.warning} y2={limits.alert} fill="var(--warn)" fillOpacity={0.09} ifOverflow="hidden" />
-        <ReferenceArea y1={limits.alert} y2={yMax} fill="var(--alert)" fillOpacity={0.08} ifOverflow="hidden" />
+        <ReferenceArea y1={0} y2={limits.warning} fill="var(--safe)" fillOpacity={0.05} ifOverflow="hidden" />
+        <ReferenceArea y1={limits.warning} y2={limits.alert} fill="var(--warn)" fillOpacity={0.07} ifOverflow="hidden" />
+        <ReferenceArea y1={limits.alert} y2={yMax} fill="var(--alert)" fillOpacity={0.06} ifOverflow="hidden" />
         <CartesianGrid stroke="var(--grid)" vertical={false} />
         <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={fmtTime}
                tick={{ fontSize: 11, fill: "var(--muted)" }} tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={48} />
@@ -244,12 +238,11 @@ function CwqiChart({ r, log, showTruth, limits }) {
                        label={{ value: "Alert", position: "insideTopLeft", fontSize: 10, fill: "var(--alert)" }} />
         <ReferenceLine x={now} stroke="var(--faint)" strokeDasharray="2 3"
                        label={{ value: "now", position: "insideTopRight", fontSize: 10, fill: "var(--muted)" }} />
-        <Area dataKey="est" stroke="none" fill="url(#estFill)" isAnimationActive={false} />
         {showTruth && (
           <Line dataKey="truth" stroke="var(--truth)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
         )}
-        <Line dataKey="est" stroke="var(--blue)" strokeWidth={2.2} dot={false} isAnimationActive={false} />
-        <Line dataKey="fc" stroke="var(--forecast)" strokeWidth={2.2} strokeDasharray="5 4"
+        <Line dataKey="est" stroke="var(--blue)" strokeWidth={2} dot={false} isAnimationActive={false} />
+        <Line dataKey="fc" stroke="var(--forecast)" strokeWidth={2} strokeDasharray="5 4"
               dot={{ r: 3.5, fill: "var(--surface)", strokeWidth: 2 }} connectNulls isAnimationActive={false} />
       </ComposedChart>
     </ResponsiveContainer>
@@ -350,7 +343,7 @@ function AttributionCard({ r, cfg }) {
           <ReferenceLine x={0} stroke="var(--border-strong)" />
           <Bar dataKey="v" radius={[0, 4, 4, 0]} isAnimationActive={false}>
             {data.map((d) => (
-              <Cell key={d.name} fill={d.v > 0 ? "var(--alert)" : "var(--safe)"} fillOpacity={0.85} />
+              <Cell key={d.name} fill={d.v > 0 ? "var(--alert)" : "var(--safe)"} />
             ))}
           </Bar>
         </BarChart>
@@ -459,19 +452,31 @@ function AlertCard({ alerts, source }) {
   );
 }
 
-function Waiting() {
+function Waiting({ view }) {
+  const agent = view?.agent;
   return (
     <div className="card">
-      <div className="card-title" style={{ marginBottom: 8 }}><Clock size={17} />Waiting for data</div>
-      <p className="muted" style={{ marginTop: 0 }}>Start the live system:</p>
-      <ol>
-        <li><code>python broker.py</code> – MQTT broker</li>
-        <li><code>python ingest_service.py</code> – MQTT → database → models → alerts</li>
-        <li><code>python sensor_publisher.py</code> – simulated sensor gateway</li>
-      </ol>
-      <p className="muted">
-        or double-click <b>Start Live System.bat</b>, or run <code>docker compose up</code>.
-      </p>
+      <div className="card-title" style={{ marginBottom: 8 }}><Clock size={17} />Waiting for live data</div>
+      {agent?.enabled ? (
+        <p className="muted" style={{ marginTop: 0 }}>
+          The built-in sensor feeder agent is starting (MQTT broker: {agent.broker ?? "…"}). The first readings
+          appear in a few seconds.
+        </p>
+      ) : (
+        <>
+          <p className="muted" style={{ marginTop: 0 }}>
+            The API's built-in feeder agent is switched off (<code>LIVE_AGENT=0</code>). Start the separate parts:
+          </p>
+          <ol>
+            <li><code>python broker.py</code> – MQTT broker</li>
+            <li><code>python ingest_service.py</code> – MQTT → database → models → alerts</li>
+            <li><code>python sensor_publisher.py</code> – sensor feeder agent</li>
+          </ol>
+          <p className="muted">
+            or double-click <b>Start Live System.bat</b>, or run <code>docker compose up</code>.
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -487,7 +492,7 @@ function Loading() {
 export default function LiveMonitor({ cfg, view, source, showTruth }) {
   if (!view || view.source !== source) return <Loading />;
   const r = view.last;
-  if (!r) return source === "live" ? <Waiting /> : <Loading />;
+  if (!r) return source === "live" ? <Waiting view={view} /> : <Loading />;
   return (
     <div>
       <div className="hero">

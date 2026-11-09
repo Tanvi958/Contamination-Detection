@@ -52,7 +52,15 @@ def topic(kind, device=DEVICE):
     return f"{TOPIC_ROOT}/{device}/{kind}"
 
 
+INGEST_STATUS_TOPIC = f"{TOPIC_ROOT}-services/ingest"      # retained "online"/"offline" of the ingestion worker
+
+
 FORECASTER = get("FORECASTER", "lstm")                       # lstm or xgb
+
+# built-in live system of the API: MQTT broker (if none runs) + sensor feeder agent + ingestion worker.
+# Set 0 when broker.py / sensor_publisher.py / ingest_service.py run as separate processes (or in Docker).
+LIVE_AGENT = get("LIVE_AGENT", "1") == "1"
+FEEDER_INTERVAL = float(get("FEEDER_INTERVAL", "1"))           # real seconds per 5-min reading (300 = real time)
 
 # notifications
 DESKTOP_NOTIFY = get("DESKTOP_NOTIFY", "1") == "1"

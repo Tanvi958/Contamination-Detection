@@ -41,7 +41,7 @@ function Tile({ icon: Icon, label, value, sub, tone }) {
   return (
     <div className="card kpi">
       <div className="kpi-head">
-        <span className="kpi-icon" style={tone ? { background: `var(--${tone}-soft)`, color: `var(--${tone})` } : undefined}>
+        <span className="kpi-icon" style={tone ? { color: `var(--${tone})` } : undefined}>
           <Icon size={16} />
         </span>
         {label}
@@ -153,9 +153,9 @@ function ResultChart({ chart, hasTruth, limits }) {
   return (
     <ResponsiveContainer width="100%" height={300}>
       <ComposedChart data={data} margin={{ top: 10, right: 12, bottom: 0, left: -12 }}>
-        <ReferenceArea y1={0} y2={limits.warning} fill="var(--safe)" fillOpacity={0.06} ifOverflow="hidden" />
-        <ReferenceArea y1={limits.warning} y2={limits.alert} fill="var(--warn)" fillOpacity={0.09} ifOverflow="hidden" />
-        <ReferenceArea y1={limits.alert} y2={yMax} fill="var(--alert)" fillOpacity={0.08} ifOverflow="hidden" />
+        <ReferenceArea y1={0} y2={limits.warning} fill="var(--safe)" fillOpacity={0.05} ifOverflow="hidden" />
+        <ReferenceArea y1={limits.warning} y2={limits.alert} fill="var(--warn)" fillOpacity={0.07} ifOverflow="hidden" />
+        <ReferenceArea y1={limits.alert} y2={yMax} fill="var(--alert)" fillOpacity={0.06} ifOverflow="hidden" />
         <CartesianGrid stroke="var(--grid)" vertical={false} />
         <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={short ? fmtDayTime : fmtDay}
                tick={{ fontSize: 11, fill: "var(--muted)" }} tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={60} />

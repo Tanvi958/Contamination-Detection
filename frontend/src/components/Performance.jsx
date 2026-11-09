@@ -8,7 +8,7 @@ function Tile({ icon: Icon, label, value, sub, tone }) {
   return (
     <div className="card kpi">
       <div className="kpi-head">
-        <span className="kpi-icon" style={tone ? { background: `var(--${tone}-soft)`, color: `var(--${tone})` } : undefined}>
+        <span className="kpi-icon" style={tone ? { color: `var(--${tone})` } : undefined}>
           <Icon size={16} />
         </span>
         {label}
